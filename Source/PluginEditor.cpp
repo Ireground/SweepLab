@@ -936,13 +936,13 @@ SweepLabEditor::SweepLabEditor (SweepLabProcessor& p) : AudioProcessorEditor (p)
     // header
     presets.setTooltip ("Factory presets, Load, Save As");
     presets.onClick = [this] { presetMenu(); };
-    presets.setBounds (190, 12, 150, 26);
+    presets.setBounds (190, 12, 120, 26);
     content.addAndMakeVisible (presets);
     osLive = std::make_unique<ComboCell> (*this, "osLive", "Live");
     osRender = std::make_unique<ComboCell> (*this, "osRender", "Render");
     osLive->showTitle = osRender->showTitle = false;
-    osLive->setBounds (510, 13, 76, 24);
-    osRender->setBounds (660, 13, 76, 24);
+    osLive->setBounds (510, 15, 76, 24);
+    osRender->setBounds (660, 15, 76, 24);
     osLive->box.setTooltip ("Oversampling while you play and work. Off = lowest CPU.");
     osRender->box.setTooltip ("Oversampling when REAPER renders or freezes. 4x or 8x for the cleanest result.");
     content.addAndMakeVisible (*osLive);
@@ -994,14 +994,18 @@ void SweepLabEditor::Content::paint (Graphics& g)
     g.drawText ("SweepLab", 14, 0, 160, 50, Justification::centredLeft);
     g.setColour (Pal::dim);
     g.setFont (uiFont (11.5f));
-    g.drawText (ed.presetName, 346, 13, 120, 24, Justification::centredLeft);
+    g.drawText (ed.presetName, 318, 13, 150, 24, Justification::centredLeft, true);
 
+    g.setFont (uiFont (9.5f, true));
+    g.setColour (Pal::faint.brighter (0.3f));
+    g.drawText ("OVERSAMPLING", 470, 1, 266, 13, Justification::centred);
+    g.setColour (Pal::dim);
     g.setFont (uiFont (10.5f, true));
-    g.drawText ("OVERSAMPLING  LIVE", 400, 13, 106, 24, Justification::centredRight);
-    g.drawText ("RENDER", 590, 13, 66, 24, Justification::centredRight);
+    g.drawText ("LIVE", 466, 15, 40, 24, Justification::centredRight);
+    g.drawText ("RENDER", 590, 15, 66, 24, Justification::centredRight);
     const int now = ed.proc.osNow.load();
     g.setColour (Pal::faint);
-    g.drawText ("now: " + osChoices()[now], 744, 13, 90, 24, Justification::centredLeft);
+    g.drawText ("now: " + osChoices()[now], 744, 15, 90, 24, Justification::centredLeft);
 
     // signal flow arrows between the boxes
     g.setColour (Pal::faint);
@@ -1066,5 +1070,5 @@ void SweepLabEditor::timerCallback()
     lfoStrip->refresh();
     for (auto* c : macroCols) c->refresh();
     master->refresh();
-    content.repaint (740, 10, 100, 30);
+    content.repaint (740, 12, 100, 30);
 }

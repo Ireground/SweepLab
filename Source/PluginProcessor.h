@@ -47,6 +47,7 @@ public:
     std::unique_ptr<std::atomic<float>[]> effNorm;        // value each one really has right now (0..1, for the knob rings)
     int modIndexOf (const juce::String& paramId) const;
     void assignToMacro (int modIndex, int macro);         // -1 = remove
+    void refreshDisplayValues();
     juce::String modDisplayName (int modIndex) const;
 
     std::array<sl::MacroState, sl::numMacros> macros;

@@ -41,6 +41,19 @@ SweepLabProcessor::SweepLabProcessor()
     loadFactoryPreset (1);   // start with a ready-to-play riser
 }
 
+// fills the display values before any audio has run (new instance, preset or state loaded)
+void SweepLabProcessor::refreshDisplayValues()
+{
+    for (size_t i = 0; i < modParams.size(); ++i)
+    {
+        const int a = assigns[i].macro.load();
+        if (a < 0) { effNorm[i] = modParams[i]->getValue(); continue; }
+        auto& m = macros[(size_t) a];
+        const float v = m.follow.load() ? m.effective.load() : pc.macro[(size_t) a]->load();
+        effNorm[i] = assigns[i].lo.load() + (assigns[i].hi.load() - assigns[i].lo.load()) * v;
+    }
+}
+
 bool SweepLabProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
     return l.getMainOutputChannelSet() == AudioChannelSet::stereo();
@@ -467,7 +480,7 @@ void SweepLabProcessor::stateFromXml (const XmlElement& src)
 
     for (size_t i = 0; i < modParams.size(); ++i) assigns[i].macro = -1;
     for (int k = 0; k < numMacros; ++k) { macros[(size_t) k].resetCascade(); macros[(size_t) k].name = "Macro " + String (k + 1); }
-    if (extra == nullptr) return;
+    if (extra == nullptr) { refreshDisplayValues(); return; }
     editorWidth = extra->getIntAttribute ("editorW", editorWidth);
     for (auto* e : extra->getChildWithTagNameIterator ("MACRO"))
     {
@@ -491,6 +504,7 @@ void SweepLabProcessor::stateFromXml (const XmlElement& src)
         assigns[(size_t) i].hi = (float) e->getDoubleAttribute ("hi", 1.0);
         assigns[(size_t) i].macro = k;
     }
+    refreshDisplayValues();
 }
 
 void SweepLabProcessor::getStateInformation (MemoryBlock& dest)
@@ -577,6 +591,7 @@ void SweepLabProcessor::loadFactoryPreset (int index)
         macro (2, "Noise spin", 1.0f, 0.0f);    assign ("n1_lfoA1", 2, 0.0f, 100.0f); assign ("n1_lfoDiv", 2, 7.0f, 13.0f);
         macro (3, "Open", 2.0f, 0.0f);          assign ("o1f_freq", 3, 600.0f, 3000.0f); assign ("n1f_freq", 3, 800.0f, 10000.0f);
     }
+    refreshDisplayValues();
 }
 
 AudioProcessorEditor* SweepLabProcessor::createEditor() { return new SweepLabEditor (*this); }
