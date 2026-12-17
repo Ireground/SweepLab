@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SweepLab VERSION 1.1.0)
+project(SweepLab VERSION 1.1.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,7 +54,7 @@ if(SWEEPLAB_TESTS)
     juce_add_console_app(SweepLabTest PRODUCT_NAME "SweepLabTest")
     target_sources(SweepLabTest PRIVATE Tests/RenderTest.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/ThemePanel.cpp)
     target_compile_definitions(SweepLabTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Build_Standalone=0
-        JucePlugin_Name="SweepLab" JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0
+        JucePlugin_VersionString="${PROJECT_VERSION}" JucePlugin_Name="SweepLab" JucePlugin_IsSynth=1 JucePlugin_WantsMidiInput=1 JucePlugin_ProducesMidiOutput=0
         JucePlugin_IsMidiEffect=0 JUCE_STANDALONE_APPLICATION=1)
     target_link_libraries(SweepLabTest PRIVATE juce::juce_audio_utils juce::juce_dsp
         PUBLIC juce::juce_recommended_config_flags)
