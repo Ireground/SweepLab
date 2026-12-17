@@ -481,6 +481,7 @@ namespace sl
             primed = false;
             hpCoeff = (float) (1.0 - std::exp (-MathConstants<double>::twoPi * Filters::acidFeedbackHpHz / osRate));
             smoothK = (float) (1.0 - std::exp (-8.0 / (osRate * 0.005)));        // ~5 ms, per 8 samples
+            slow = (float) (1.0 - std::exp (-1.0 / (0.004 * osRate)));
             mixK = (float) (1.0 - std::exp (-1.0 / (osRate * 0.01)));
             // ultrasonic pre-filter for the drive (4-pole Butterworth at 24 kHz): what the drive is fed above 20 kHz
             // only comes back as aliasing, so it is removed first. Only when oversampled (below 20 kHz: flat within 0.5 dB).
@@ -521,9 +522,9 @@ namespace sl
                             const float lp = pf.b.run (pf.a.run (dry, preG, 0.765f, Filters::lowPass), preG, 1.848f, Filters::lowPass);
                             x = dry + (lp - dry) * jmin (1.0f, sDrive * (1.0f / 3.0f));   // fades in over the first 3 dB of drive
                         }
-                        if (sDrive > 0.05f) x = f.drive.run (x * dg) * comp * 1.2f;
+                        if (sDrive > 0.001f) x += (f.drive.run (x * dg) * comp * 1.2f - x) * jmin (1.0f, sDrive);      // fades in over the first dB, so sweeping Drive up from 0 can't click
                         else f.drive.follow (x);
-                        const float wet = f.process (x, c.type, c.mode, c.slope, g, sRes, diode, hpCoeff);
+                        const float wet = f.process (x, c.type, c.mode, c.slope, g, sRes, diode, hpCoeff, slow);
                         d[k] = dry + (wet - dry) * sMix;
                     }
                 }
@@ -534,7 +535,7 @@ namespace sl
         double osRate = 96000.0;
         std::array<Filters::Channel, 2> ch;
         Filters::DiodeCoeffs diode;
-        float hpCoeff = 0.0f, smoothK = 0.1f, mixK = 0.001f;
+        float hpCoeff = 0.0f, slow = 0.01f, smoothK = 0.1f, mixK = 0.001f;
         float sFreq = 10.0f, sRes = 0.3f, sDrive = 0.0f, sMix = 1.0f;
         bool primed = false, wasOn = true, preOn = false;
         struct Pre { Filters::Svf a, b; };

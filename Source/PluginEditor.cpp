@@ -9,8 +9,50 @@ Font uiFont (float h, bool bold)
     return Font (bold ? o.withStyle ("Bold") : o);
 }
 
+void Pal::apply()
+{
+    const auto& T = ith::palette();
+    style = T.knobStyle;
+    const bool light = ! T.dark, graphite = T.dark && style == 3, flat = T.dark && style == 4;
+    bgTop = flat ? T.bg : T.bgTop;  bgBottom = T.bg;
+    box = light || graphite || flat ? T.panel : T.inset;
+    panel = light || graphite || flat ? T.inset : T.panel;
+    btn = graphite ? T.inset2 : panel;
+    btnOver = light ? btn.darker (0.06f) : btn.brighter (0.14f);
+    header = flat || light ? T.inset2 : graphite ? T.panel : T.bgTop.darker (0.28f);
+    panelEdge = T.line; text = T.text; dim = T.label; faint = T.track; blue = T.accent;
+    gold = style == 4 ? T.accent : fit (Colour (0xfff2c14e));
+    title = style == 4 ? T.accent : T.text;
+}
+
+Colour Pal::fit (Colour c)
+{
+    if (ith::palette().dark) return c;
+    return Colour::fromHSL (c.getHue(), jmin (1.0f, c.getSaturationHSL() * 0.72f), jmin (c.getLightness(), 0.45f), 1.0f);
+}
+
+Colour Pal::key (int k)
+{
+    if (k == goldKey) return gold;
+    if (k >= macroKey)
+    {
+        static const Colour c[] { Colour (0xff4fd1c5), Colour (0xffb388ff), Colour (0xffff9f43), Colour (0xff7bed9f) };
+        return fit (c[jlimit (0, 3, k - macroKey)]);
+    }
+    if (k < 0 || simple()) return blue;                     // Simple: one colour for the whole plugin (macros keep theirs)
+    const auto c = modules()[(size_t) k].accent;
+    return c == Colour (0xff5ab4e8) ? blue : fit (c);       // the blue modules follow the theme's accent
+}
+
 namespace
 {
+    Colour keyed (const Component& c, const char* name = "accent") { return Pal::key ((int) c.getProperties().getWithDefault (name, Pal::mainKey)); }
+    // selected buttons: solid in the newer skins, tinted in Midnight
+    bool solid() { return Pal::style != 0; }
+    Colour fillOf (Colour accent) { return Pal::style == 3 ? accent.withMultipliedSaturation (0.62f).withMultipliedBrightness (0.94f) : accent; }
+    float roundOf (float h) { return Pal::simple() ? 4.0f : h * 0.5f; }
+    String cap (const String& s) { return Pal::simple() ? ui::label (s) : s.toUpperCase(); }
+
     void askForText (const String& title, const String& message, const String& current, std::function<void (String)> done)
     {
         auto* w = new AlertWindow (title, message, MessageBoxIconType::NoIcon);
@@ -43,13 +85,13 @@ namespace
 }
 
 //==============================================================================
-SweepLook::SweepLook()
+void SweepLook::refreshColours()
 {
     setColour (PopupMenu::backgroundColourId, Pal::panel);
     setColour (PopupMenu::textColourId, Pal::text);
     setColour (PopupMenu::headerTextColourId, Pal::gold);
-    setColour (PopupMenu::highlightedBackgroundColourId, Pal::blue.withAlpha (0.35f));
-    setColour (PopupMenu::highlightedTextColourId, Colours::white);
+    setColour (PopupMenu::highlightedBackgroundColourId, solid() ? fillOf (Pal::blue) : Pal::blue.withAlpha (0.35f));
+    setColour (PopupMenu::highlightedTextColourId, solid() ? ith::onColour (fillOf (Pal::blue)) : Colours::white);
     setColour (ComboBox::textColourId, Pal::text);
     setColour (ComboBox::backgroundColourId, Pal::panel);
     setColour (ComboBox::outlineColourId, Pal::panelEdge);
@@ -70,8 +112,8 @@ void SweepLook::drawRotarySlider (Graphics& g, int x, int y, int w, int h, float
 {
     auto& pr = s.getProperties();
     const bool bipolar = (bool) pr["bipolar"];
-    const auto accent = Colour ((uint32) (int64) pr.getWithDefault ("accent", (int64) Pal::blue.getARGB()));
-    const auto macroCol = (int64) pr.getWithDefault ("macroCol", (int64) 0);
+    const auto accent = keyed (s);
+    const int macroCol = (int) pr.getWithDefault ("macroCol", Pal::noKey);
     const float depth = (float) pr.getWithDefault ("lfoDepth", 0.0f);
     const float eff = (float) pr.getWithDefault ("eff", pos);
 
@@ -80,74 +122,51 @@ void SweepLook::drawRotarySlider (Graphics& g, int x, int y, int w, int h, float
     const auto c = b.getCentre();
     auto angleOf = [&] (float p) { return start + jlimit (0.0f, 1.0f, p) * (end - start); };
 
-    // track
-    {
-        Path t;
-        t.addCentredArc (c.x, c.y, r * 1.18f, r * 1.18f, 0.0f, start, end, true);
-        g.setColour (Pal::faint.withAlpha (0.6f));
-        g.strokePath (t, PathStrokeType (2.0f, PathStrokeType::curved, PathStrokeType::rounded));
-    }
-    // value arc (dimmer when a macro is in charge)
-    {
-        Path arc;
-        const float a0 = bipolar ? angleOf (0.5f) : start;
-        arc.addCentredArc (c.x, c.y, r * 1.18f, r * 1.18f, 0.0f, jmin (a0, angleOf (pos)), jmax (a0, angleOf (pos)), true);
-        g.setColour (accent.withAlpha (macroCol != 0 ? 0.35f : (s.isMouseOverOrDragging() ? 1.0f : 0.8f)));
-        g.strokePath (arc, PathStrokeType (2.2f, PathStrokeType::curved, PathStrokeType::rounded));
-    }
+    // the knob and its value ring (dimmer when a macro is in charge)
+    const bool hot = s.isMouseOverOrDragging();
+    ui::knob (g, c, r * (Pal::simple() ? 1.04f : 1.18f), start, end, pos, bipolar, accent, s.isEnabled(), hot, macroCol != Pal::noKey ? 0.35f : hot || Pal::simple() ? 1.0f : 0.85f);
     // macro range (outer ring) and the live value
-    if (macroCol != 0)
+    if (macroCol != Pal::noKey)
     {
-        const auto mc = Colour ((uint32) macroCol);
+        const auto mc = Pal::key (macroCol);
         const float lo = (float) pr["lo"], hi = (float) pr["hi"];
         Path arc;
         arc.addCentredArc (c.x, c.y, r * 1.42f, r * 1.42f, 0.0f, angleOf (jmin (lo, hi)), angleOf (jmax (lo, hi)), true);
         g.setColour (mc.withAlpha (0.85f));
         g.strokePath (arc, PathStrokeType (2.6f, PathStrokeType::curved, PathStrokeType::rounded));
         const auto p = c.getPointOnCircumference (r * 1.42f, angleOf (eff));
-        g.setColour (Colours::white);
+        g.setColour (Pal::text);
         g.fillEllipse (p.x - 2.6f, p.y - 2.6f, 5.2f, 5.2f);
     }
     // LFO reach around the current value
     if (depth > 0.001f)
     {
-        const auto lc = Colour ((uint32) (int64) pr["lfoCol"]);
+        const auto lc = keyed (s, "lfoCol").brighter (0.3f);
         Path arc;
-        arc.addCentredArc (c.x, c.y, r * 1.18f, r * 1.18f, 0.0f, angleOf (eff - depth), angleOf (eff + depth), true);
+        const float lr = r * (Pal::simple() ? 1.04f : 1.18f);
+        arc.addCentredArc (c.x, c.y, lr, lr, 0.0f, angleOf (eff - depth), angleOf (eff + depth), true);
         g.setColour (lc.withAlpha (0.55f));
         g.strokePath (arc, PathStrokeType (4.0f, PathStrokeType::curved, PathStrokeType::butt));
     }
-
-    // body
-    g.setColour (Colours::black.withAlpha (0.5f));
-    g.fillEllipse (c.x - r, c.y - r + 2.0f, r * 2, r * 2);
-    g.setGradientFill (ColourGradient (Pal::knobTop, c.x, c.y - r, Pal::knobBottom, c.x, c.y + r, false));
-    g.fillEllipse (c.x - r, c.y - r, r * 2, r * 2);
-    g.setColour (Colours::white.withAlpha (0.12f));
-    g.drawEllipse (c.x - r + 0.5f, c.y - r + 0.5f, r * 2 - 1, r * 2 - 1, 1.0f);
-    const auto p1 = c.getPointOnCircumference (r * 0.3f, angleOf (pos));
-    const auto p2 = c.getPointOnCircumference (r * 0.92f, angleOf (pos));
-    g.setColour (s.isEnabled() ? Colours::white : Pal::dim);
-    g.drawLine ({ p1, p2 }, 2.4f);
 }
 
 void SweepLook::drawLinearSlider (Graphics& g, int x, int y, int w, int h, float pos, float, float, Slider::SliderStyle, Slider& s)
 {
     // used for the macro "Start" bar
     auto r = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (0.5f);
-    const auto col = Colour ((uint32) (int64) s.getProperties().getWithDefault ("accent", (int64) Pal::blue.getARGB()));
+    const auto col = keyed (s);
     g.setColour (Pal::panel);
-    g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+    g.fillRoundedRectangle (r, roundOf (r.getHeight()));
     if (pos > r.getX() + 1.0f)
     {
-        g.setColour (col.withAlpha (0.35f));
+        g.setColour (col.withAlpha (ith::palette().dark ? 0.35f : 0.45f));
         g.saveState();
         g.reduceClipRegion (r.withRight (pos).toNearestInt());
-        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+        g.fillRoundedRectangle (r, roundOf (r.getHeight()));
         g.restoreState();
     }
     g.setColour (s.isMouseOverOrDragging() ? col : Pal::panelEdge);
-    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+    g.drawRoundedRectangle (r, roundOf (r.getHeight()), 1.0f);
     g.setColour (s.isEnabled() ? Pal::text : Pal::faint);
     g.setFont (uiFont (11.5f, true));
     g.drawText (s.getTextFromValue (s.getValue()), r, Justification::centred);
@@ -156,17 +175,19 @@ void SweepLook::drawLinearSlider (Graphics& g, int x, int y, int w, int h, float
 void SweepLook::drawButtonBackground (Graphics& g, Button& b, const Colour&, bool over, bool down)
 {
     auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-    const auto accent = Colour ((uint32) (int64) b.getProperties().getWithDefault ("accent", (int64) Pal::blue.getARGB()));
+    const auto accent = keyed (b);
     const bool on = b.getToggleState();
-    g.setColour (on ? accent.withAlpha (0.28f) : down ? accent.withAlpha (0.25f) : (over ? Colour (0xff1a2633) : Pal::panel));
-    g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+    g.setColour (on ? (solid() ? fillOf (accent).withMultipliedBrightness (over ? 1.06f : 1.0f) : accent.withAlpha (0.28f))
+                    : down ? accent.withAlpha (0.25f) : over ? Pal::btnOver : Pal::btn);
+    g.fillRoundedRectangle (r, roundOf (r.getHeight()));
+    if (on && solid()) return;
     g.setColour (on ? accent : over ? accent.withAlpha (0.7f) : Pal::panelEdge);
-    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+    g.drawRoundedRectangle (r, roundOf (r.getHeight()), 1.0f);
 }
 
 void SweepLook::drawButtonText (Graphics& g, TextButton& b, bool, bool)
 {
-    g.setColour (b.isEnabled() ? Pal::text : Pal::faint);
+    g.setColour (b.getToggleState() && solid() ? ith::onColour (fillOf (keyed (b))) : b.isEnabled() ? Pal::text : Pal::faint);
     g.setFont (uiFont (jmin ((float) b.getProperties().getWithDefault ("fontH", 13.0f), b.getHeight() * 0.58f), true));
     g.drawText (b.getButtonText(), b.getLocalBounds().reduced (6, 0), Justification::centred);
 }
@@ -175,24 +196,29 @@ void SweepLook::drawToggleButton (Graphics& g, ToggleButton& b, bool over, bool)
 {
     // module on/off switch
     auto r = b.getLocalBounds().toFloat();
+    if (Pal::simple())
+    {
+        ui::powerIcon (g, r.withSizeKeepingCentre (14.0f, 14.0f), b.getToggleState() ? keyed (b).brighter (over ? 0.3f : 0.0f) : over ? Pal::text : Pal::dim.withAlpha (0.6f));
+        return;
+    }
     const float h = 14.0f, w = 26.0f;
     auto sw = Rectangle<float> (r.getX(), r.getCentreY() - h * 0.5f, w, h);
     const bool on = b.getToggleState();
-    const auto accent = Colour ((uint32) (int64) b.getProperties().getWithDefault ("accent", (int64) Pal::blue.getARGB()));
+    const auto accent = keyed (b);
     g.setColour (on ? accent.withAlpha (0.85f) : Pal::faint);
     g.fillRoundedRectangle (sw, h * 0.5f);
     const float d = h - 4.0f;
-    g.setColour (over ? Colours::white : Colour (0xffdde4ea));
+    g.setColour (over ? Colours::white : Colour (0xffe6ebf0));
     g.fillEllipse (on ? sw.getRight() - d - 2.0f : sw.getX() + 2.0f, sw.getY() + 2.0f, d, d);
 }
 
 void SweepLook::drawComboBox (Graphics& g, int w, int h, bool, int, int, int, int, ComboBox& box)
 {
     auto r = Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-    g.setColour (box.isMouseOver (true) ? Colour (0xff1a2633) : Pal::panel);
-    g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
+    g.setColour (box.isMouseOver (true) ? Pal::btnOver : Pal::btn);
+    g.fillRoundedRectangle (r, roundOf (r.getHeight()));
     g.setColour (box.isMouseOver (true) ? Pal::blue.withAlpha (0.7f) : Pal::panelEdge);
-    g.drawRoundedRectangle (r, r.getHeight() * 0.5f, 1.0f);
+    g.drawRoundedRectangle (r, roundOf (r.getHeight()), 1.0f);
     Path arrow;
     const float ax = (float) w - 13.0f, ay = (float) h * 0.5f;
     arrow.addTriangle (ax - 4, ay - 2, ax + 4, ay - 2, ax, ay + 3);
@@ -236,7 +262,7 @@ Knob::Knob (SweepLabEditor& e, const String& id, const String& t, int m, bool bi
     slider.setRotaryParameters (MathConstants<float>::pi * 1.25f, MathConstants<float>::pi * 2.75f, true);
     slider.setPopupMenuEnabled (false);
     slider.getProperties().set ("bipolar", bipolar);
-    slider.getProperties().set ("accent", (int64) e.accentOf (m).getARGB());
+    slider.getProperties().set ("accent", m);
     slider.octaveSnap = id.endsWith ("_pitch");
     addAndMakeVisible (slider);
     attach = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (e.proc.apvts, id, slider);
@@ -295,11 +321,11 @@ void Knob::refresh()
     if (mc == lastMacro && std::abs (effN - lastEff) < 0.002f && std::abs (depth - lastDepth) < 0.002f
         && std::abs (lo - lastLo) < 1.0e-6f && std::abs (hi - lastHi) < 1.0e-6f) return;
     lastMacro = mc; lastEff = effN; lastDepth = depth; lastLo = lo; lastHi = hi;
-    pr.set ("macroCol", mc >= 0 ? (int64) Pal::macro (mc).getARGB() : (int64) 0);
+    pr.set ("macroCol", mc >= 0 ? Pal::macroKey + mc : Pal::noKey);
     pr.set ("lo", lo); pr.set ("hi", hi);
     pr.set ("eff", effN);
     pr.set ("lfoDepth", depth);
-    pr.set ("lfoCol", (int64) ed.accentOf (module).brighter (0.3f).getARGB());
+    pr.set ("lfoCol", module);
     repaint();
 }
 
@@ -322,13 +348,13 @@ void Knob::paint (Graphics& g)
         val = param->getText (jlimit (0.0f, 1.0f, lastEff), 32);   // what the macro makes it right now
         valCol = Pal::macro (lastMacro);
     }
-    if (valueText) { val = valueText(); if (! valueColour.isTransparent()) valCol = valueColour; }
+    if (valueText) { val = valueText(); if (paramId == "master") valCol = Pal::text; }
     if (compact)
     {
         auto b = getLocalBounds().withTrimmedRight (getHeight() + 4);
         g.setColour (Pal::dim);
         g.setFont (uiFont (10.5f, true));
-        g.drawText (title.toUpperCase(), b.removeFromTop (b.getHeight() / 2), Justification::bottomRight);
+        g.drawText (cap (title), b.removeFromTop (b.getHeight() / 2), Justification::bottomRight);
         g.setColour (valCol);
         g.setFont (uiFont (11.5f, hot));
         g.drawText (val, b, Justification::topRight);
@@ -336,7 +362,7 @@ void Knob::paint (Graphics& g)
     }
     g.setColour (Pal::dim);
     g.setFont (uiFont (10.5f, true));
-    g.drawText (title.toUpperCase(), getLocalBounds().removeFromTop (14), Justification::centred);
+    g.drawText (cap (title), getLocalBounds().removeFromTop (14), Justification::centred);
     g.setColour (valCol);
     g.setFont (uiFont (11.0f, hot));
     g.drawText (val, getLocalBounds().removeFromBottom (14), Justification::centred);
@@ -361,7 +387,7 @@ void ComboCell::paint (Graphics& g)
     if (! showTitle) return;
     g.setColour (Pal::dim);
     g.setFont (uiFont (10.5f, true));
-    g.drawText (title.toUpperCase(), getLocalBounds().removeFromTop (14), Justification::centred);
+    g.drawText (cap (title), getLocalBounds().removeFromTop (14), Justification::centred);
 }
 void ComboCell::resized()
 {
@@ -374,13 +400,13 @@ void ComboCell::resized()
 ModuleBox::ModuleBox (SweepLabEditor& e, int m) : module (m), ed (e)
 {
     addAndMakeVisible (power);
-    power.getProperties().set ("accent", (int64) e.accentOf (m).getARGB());
+    power.getProperties().set ("accent", m);
     power.setTooltip ("On / off");
     attach = std::make_unique<AudioProcessorValueTreeState::ButtonAttachment> (e.proc.apvts, pid (modules()[(size_t) m].prefix, "on"), power);
     power.onClick = [this] { repaint(); };
 }
 
-void ModuleBox::resized() { power.setBounds (getWidth() - 40, 6, 30, 18); }
+void ModuleBox::resized() { if (Pal::simple()) power.setBounds (6, 4, 22, 20); else power.setBounds (getWidth() - 40, 6, 30, 18); }
 
 void ModuleBox::mouseDown (const MouseEvent&) { ed.select (module); }
 
@@ -393,15 +419,27 @@ void ModuleBox::paint (Graphics& g)
     auto r = getLocalBounds().toFloat().reduced (0.5f);
     g.setColour (Pal::box);
     g.fillRoundedRectangle (r, 7.0f);
-    g.setColour (sel ? accent.withAlpha (0.9f) : Pal::panelEdge);
+    const float tx = Pal::simple() ? 32.0f : 12.0f;
+    if (Pal::simple())
+    {
+        // header strip with the plugin's colour under it
+        Path head;
+        head.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), 27.0f, 7.0f, 7.0f, true, true, false, false);
+        g.setColour (Pal::header);
+        g.fillPath (head);
+        g.setColour (accent.withAlpha (on ? 0.85f : 0.3f));
+        g.fillRect (r.getX(), 27.0f, r.getWidth(), 1.2f);
+    }
+    g.setColour (sel ? accent.withAlpha (0.9f) : Pal::simple() ? accent.withAlpha (0.35f) : Pal::panelEdge);
     g.drawRoundedRectangle (r, 7.0f, sel ? 1.6f : 1.0f);
 
     // title
     String t = def.title;
     if (def.kind == Kind::filter) t = def.prefix.startsWith ("o") ? "OSC FILTER" : "NOISE FILTER";
+    t = cap (t);
     g.setColour (on ? accent : Pal::faint);
     g.setFont (uiFont (12.5f, true));
-    g.drawText (t, 12, 6, 160, 18, Justification::centredLeft);
+    g.drawText (t, (int) tx, 6, 160, 18, Justification::centredLeft);
 
     // LFO active dot
     bool lfoOn = false;
@@ -413,17 +451,17 @@ void ModuleBox::paint (Graphics& g)
         if (tt > 0 && std::abs (amt) > 0.5f) lfoOn = true;
     }
     const float tw = GlyphArrangement::getStringWidth (uiFont (12.5f, true), t);
-    const float dx = 12.0f + tw + 10.0f;
-    g.setColour (lfoOn ? accent.brighter (0.3f) : Pal::faint);
+    const float dx = tx + tw + 10.0f;
+    g.setColour (lfoOn ? accent.brighter (ith::palette().dark ? 0.3f : 0.0f) : Pal::faint);
     g.fillEllipse (dx, 11.0f, 7.0f, 7.0f);
-    g.setColour (lfoOn ? Pal::dim : Pal::faint);
+    g.setColour (lfoOn ? Pal::text : Pal::dim.withAlpha (0.7f));
     g.setFont (uiFont (10.0f, true));
     g.drawText ("LFO", (int) dx + 10, 6, 40, 18, Justification::centredLeft);
 
     if (! on)
     {
         g.setColour (Pal::bgBottom.withAlpha (0.55f));
-        g.fillRoundedRectangle (r.withTrimmedTop (26.0f), 7.0f);
+        g.fillRoundedRectangle (r.withTrimmedTop (28.5f), 7.0f);
     }
 }
 
@@ -508,7 +546,7 @@ void LfoStrip::paint (Graphics& g)
     if (def.kind == Kind::filter) t = def.prefix.startsWith ("o") ? "OSC FILTER" : "NOISE FILTER";
     g.setColour (accent);
     g.setFont (uiFont (11.5f, true));
-    g.drawText ("LFO  |  " + t, 14, 8, 200, 18, Justification::centredLeft);
+    g.drawText ("LFO  |  " + cap (t), 14, 8, 200, 18, Justification::centredLeft);
 
     auto a = wave.toFloat();
     g.setColour (Pal::panel);
@@ -527,7 +565,7 @@ void LfoStrip::paint (Graphics& g)
     g.setColour (accent);
     g.fillEllipse (a.getX() + 4 + ph * (a.getWidth() - 8) - 3.5f, a.getCentreY() - v * (a.getHeight() * 0.5f - 6) - 3.5f, 7.0f, 7.0f);
 
-    g.setColour (Pal::faint);
+    g.setColour (Pal::dim.withAlpha (0.8f));
     g.setFont (uiFont (10.5f));
     g.drawText ("Click a module to show its LFO", getWidth() - 214, getHeight() - 22, 200, 16, Justification::centredRight);
 }
@@ -564,7 +602,7 @@ void RangeRow::paint (Graphics& g)
 
     g.setColour (hot ? Pal::text : Pal::dim);
     g.setFont (uiFont (10.0f, true));
-    g.drawText (ed.proc.modDisplayName (modIndex).toUpperCase(), 8, 1, getWidth() - 16, 14, Justification::centredLeft, true);
+    g.drawText (cap (ed.proc.modDisplayName (modIndex).toUpperCase()), 8, 1, getWidth() - 16, 14, Justification::centredLeft, true);
     g.setColour (hot ? col : Pal::dim.withAlpha (0.85f));
     g.setFont (uiFont (10.0f));
     g.drawText ("start " + p->getText (lo, 16), 8, 27, getWidth() / 2 - 8, 13, Justification::centredLeft);
@@ -578,7 +616,7 @@ void RangeRow::paint (Graphics& g)
     g.fillRect (Rectangle<float> (jmin (x0, x1), t.getY(), std::abs (x1 - x0), t.getHeight()));
     // current value
     const float xe = t.getX() + effN * t.getWidth();
-    g.setColour (Colours::white);
+    g.setColour (Pal::text);
     g.fillRect (xe - 1.0f, t.getY() - 2.0f, 2.0f, t.getHeight() + 4.0f);
     // handles: start hollow, end filled
     const float hr = 5.5f, cy = t.getCentreY();
@@ -620,11 +658,11 @@ void RangeRow::mouseDrag (const MouseEvent& e)
 MacroColumn::MacroColumn (SweepLabEditor& e, int i) : ed (e), index (i)
 {
     knob = std::make_unique<Knob> (e, "macro" + String (i + 1), "", -1);
-    knob->slider.getProperties().set ("accent", (int64) Pal::macro (i).getARGB());
+    knob->slider.getProperties().set ("accent", Pal::macroKey + i);
     knob->slider.setTooltip ("Macro knob (used when Follow is off). Right-click the name to rename.");
     addAndMakeVisible (*knob);
 
-    for (auto* b : { &follow, &rise, &fall }) { b->getProperties().set ("accent", (int64) Pal::macro (i).getARGB()); b->getProperties().set ("fontH", 11.5f); addAndMakeVisible (b); }
+    for (auto* b : { &follow, &rise, &fall }) { b->getProperties().set ("accent", Pal::macroKey + i); b->getProperties().set ("fontH", 11.5f); addAndMakeVisible (b); }
     knob->valueText = [this]
     {
         auto& m = ed.proc.macros[(size_t) index];
@@ -643,7 +681,7 @@ MacroColumn::MacroColumn (SweepLabEditor& e, int i) : ed (e), index (i)
     start.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
     start.setRange (0.0, 95.0, 1.0);
     start.setPopupMenuEnabled (false);
-    start.getProperties().set ("accent", (int64) Pal::macro (i).getARGB());
+    start.getProperties().set ("accent", Pal::macroKey + i);
     start.textFromValueFunction = [] (double v) { return "Start " + String (roundToInt (v)) + "%"; };
     start.onValueChange = [this] { ed.proc.macros[(size_t) index].startAt = (float) (start.getValue() / 100.0); };
     start.setDoubleClickReturnValue (true, 0.0);
@@ -770,8 +808,8 @@ void MacroColumn::refresh()
     // knob ring: the value the macro really has (cascaded from the Master)
     auto& pr = knob->slider.getProperties();
     const float e = m.effective.load();
-    if (m.follow.load()) { pr.set ("macroCol", (int64) Pal::macro (index).getARGB()); pr.set ("lo", 0.0f); pr.set ("hi", e); pr.set ("eff", e); }
-    else pr.set ("macroCol", (int64) 0);
+    if (m.follow.load()) { pr.set ("macroCol", Pal::macroKey + index); pr.set ("lo", 0.0f); pr.set ("hi", e); pr.set ("eff", e); }
+    else pr.set ("macroCol", Pal::noKey);
     knob->repaint();
 
     std::vector<int> now;
@@ -785,7 +823,7 @@ void MacroColumn::refresh()
 MasterColumn::MasterColumn (SweepLabEditor& e) : ed (e)
 {
     knob = std::make_unique<Knob> (e, "master", "", -1);
-    knob->slider.getProperties().set ("accent", (int64) Pal::gold.getARGB());
+    knob->slider.getProperties().set ("accent", Pal::goldKey);
     knob->slider.setTooltip ("Master: drives every macro set to Follow");
     addAndMakeVisible (*knob);
     autoRun = std::make_unique<ComboCell> (e, "autoRun", "Auto-run");
@@ -797,12 +835,11 @@ MasterColumn::MasterColumn (SweepLabEditor& e) : ed (e)
                              "Turning the Master or its automation always takes over.");
     autoLen->box.setTooltip ("How long the Master takes to go from 0 to 100 %");
     autoEnd->box.setTooltip ("What the Master does when the notes (or the trigger note) are released");
-    for (auto* b : { &reverse, &together }) { b->getProperties().set ("accent", (int64) Pal::gold.getARGB()); addAndMakeVisible (b); }
+    for (auto* b : { &reverse, &together }) { b->getProperties().set ("accent", Pal::goldKey); addAndMakeVisible (b); }
     reverse.setTooltip ("Fill in the fall delays so whatever came in last leaves first");
     together.setTooltip ("Set every fall delay to Off: everything drops at once");
     reverse.onClick = [this] { ed.proc.reverseFall(); };
     knob->valueText = [this] { return String (roundToInt (ed.proc.masterEffective.load() * 100.0f)) + " %"; };
-    knob->valueColour = Pal::text;
     together.onClick = [this] { ed.proc.fallTogether(); };
 }
 
@@ -825,32 +862,32 @@ void MasterColumn::paint (Graphics& g)
     g.drawRoundedRectangle (r, 7.0f, 1.2f);
     g.setColour (Pal::gold);
     g.setFont (uiFont (12.5f, true));
-    g.drawText ("MASTER", 12, 4, 100, 18, Justification::centredLeft);
+    g.drawText (cap ("MASTER"), 12, 4, 100, 18, Justification::centredLeft);
 
     const int st = ed.proc.autoState.load();
     g.setColour (st != 0 ? Pal::gold : Pal::faint);
     g.setFont (uiFont (10.5f, true));
-    g.drawText (st == 1 ? "AUTO-RUN: RISING" : st == 2 ? "AUTO-RUN: AT 100 %" : st == 3 ? "AUTO-RUN: FALLING" : "",
+    g.drawText (st == 1 ? cap ("AUTO-RUN: RISING") : st == 2 ? cap ("AUTO-RUN: AT 100 %") : st == 3 ? cap ("AUTO-RUN: FALLING") : String(),
                 116, 92, getWidth() - 124, 16, Justification::centred);
 
     g.setColour (Pal::dim);
     g.setFont (uiFont (10.5f, true));
-    g.drawText ("AUTO-RUN", 10, 132, 64, 26, Justification::centredLeft);
-    g.drawText ("LENGTH", 10, 164, 64, 26, Justification::centredLeft);
-    g.drawText ("RELEASE", 10, 196, 64, 26, Justification::centredLeft);
+    g.drawText (cap ("AUTO-RUN"), 10, 132, 64, 26, Justification::centredLeft);
+    g.drawText (cap ("LENGTH"), 10, 164, 64, 26, Justification::centredLeft);
+    g.drawText (cap ("RELEASE"), 10, 196, 64, 26, Justification::centredLeft);
 }
 
 void MasterColumn::refresh()
 {
     auto& pr = knob->slider.getProperties();
     const float m = ed.proc.masterEffective.load();
-    pr.set ("macroCol", (int64) Pal::gold.getARGB()); pr.set ("lo", 0.0f); pr.set ("hi", m); pr.set ("eff", m);
+    pr.set ("macroCol", Pal::goldKey); pr.set ("lo", 0.0f); pr.set ("hi", m); pr.set ("eff", m);
     knob->repaint();
     repaint (0, 88, getWidth(), 40);
 }
 
 //==============================================================================
-Colour SweepLabEditor::accentOf (int m) const { return m < 0 ? Pal::blue : modules()[(size_t) m].accent; }
+Colour SweepLabEditor::accentOf (int m) const { return Pal::key (m); }
 
 void SweepLabEditor::select (int m)
 {
@@ -863,6 +900,11 @@ void SweepLabEditor::select (int m)
 
 SweepLabEditor::SweepLabEditor (SweepLabProcessor& p) : AudioProcessorEditor (p), proc (p), content (*this)
 {
+    ith::ownAccent() = Colour (0xff5cc4ff);          // SweepLab's own colour in the Simple skin
+    ith::ensureLoaded();
+    ith::poll();
+    Pal::apply();
+    look.refreshColours();
     setLookAndFeel (&look);
     addAndMakeVisible (content);
 
@@ -951,6 +993,14 @@ SweepLabEditor::SweepLabEditor (SweepLabProcessor& p) : AudioProcessorEditor (p)
     volume->setBounds (baseW - 150, 6, 136, 38);
     content.addAndMakeVisible (*volume);
 
+    themeBtn.setTooltip ("Skins and colours, shared with your other plugins");
+    themeBtn.onClick = [this] { theme.setVisible (! theme.isVisible()); theme.toFront (false); };
+    themeBtn.setBounds (baseW - 236, 12, 74, 26);
+    content.addAndMakeVisible (themeBtn);
+    theme.setTopLeftPosition (baseW - theme.panelW - 12, 56);
+    theme.onChange = [this] { themeChanged(); };
+    content.addChildComponent (theme);
+
     // size: remembered between opens
     const int saved = proc.editorWidth;
     setResizable (true, true);
@@ -970,6 +1020,15 @@ SweepLabEditor::~SweepLabEditor()
     setLookAndFeel (nullptr);
 }
 
+void SweepLabEditor::themeChanged()
+{
+    Pal::apply();
+    look.refreshColours();
+    sendLookAndFeelChange();
+    for (auto* b : boxes) b->resized();      // the on/off switch sits elsewhere in the Simple skin
+    repaint();
+}
+
 void SweepLabEditor::paint (Graphics& g) { g.fillAll (Pal::bgBottom); }
 
 void SweepLabEditor::resized()
@@ -984,12 +1043,12 @@ void SweepLabEditor::Content::paint (Graphics& g)
 {
     g.setGradientFill (ColourGradient (Pal::bgTop, 0, 0, Pal::bgBottom, 0, (float) getHeight(), false));
     g.fillAll();
-    g.setColour (Colours::black.withAlpha (0.25f));
+    g.setColour (Pal::header);
     g.fillRect (0, 0, getWidth(), 50);
-    g.setColour (Pal::panelEdge);
+    g.setColour (Pal::simple() ? Pal::blue : Pal::panelEdge);
     g.drawHorizontalLine (50, 0.0f, (float) getWidth());
 
-    g.setColour (Pal::text);
+    g.setColour (Pal::title);
     g.setFont (uiFont (22.0f, true));
     g.drawText ("SweepLab", 14, 0, 160, 50, Justification::centredLeft);
     g.setColour (Pal::dim);
@@ -997,14 +1056,14 @@ void SweepLabEditor::Content::paint (Graphics& g)
     g.drawText (ed.presetName, 318, 13, 150, 24, Justification::centredLeft, true);
 
     g.setFont (uiFont (9.5f, true));
-    g.setColour (Pal::faint.brighter (0.3f));
-    g.drawText ("OVERSAMPLING", 470, 1, 266, 13, Justification::centred);
+    g.setColour (Pal::dim);
+    g.drawText (cap ("OVERSAMPLING"), 470, 1, 266, 13, Justification::centred);
     g.setColour (Pal::dim);
     g.setFont (uiFont (10.5f, true));
-    g.drawText ("LIVE", 466, 15, 40, 24, Justification::centredRight);
-    g.drawText ("RENDER", 590, 15, 66, 24, Justification::centredRight);
+    g.drawText (cap ("LIVE"), 466, 15, 40, 24, Justification::centredRight);
+    g.drawText (cap ("RENDER"), 590, 15, 66, 24, Justification::centredRight);
     const int now = ed.proc.osNow.load();
-    g.setColour (Pal::faint);
+    g.setColour (Pal::dim);
     g.drawText ("now: " + osChoices()[now], 744, 15, 90, 24, Justification::centredLeft);
 
     // signal flow arrows between the boxes
@@ -1065,6 +1124,7 @@ void SweepLabEditor::presetMenu()
 
 void SweepLabEditor::timerCallback()
 {
+    if (++pollTicks >= 30) { pollTicks = 0; if (! theme.isVisible() && ith::poll()) themeChanged(); }      // picked in another plugin
     for (auto* k : knobs) k->refresh();
     for (auto* b : boxes) b->repaint (0, 0, b->getWidth(), 26);
     lfoStrip->refresh();

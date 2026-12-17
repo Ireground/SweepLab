@@ -10,6 +10,21 @@ namespace Filters
     enum Slope { s6 = 0, s12, s24 };
 
     inline float sat (float x) { return std::tanh (x); }
+    inline float soft (float x, float room) { return room * std::tanh (x / room); }      // nearly a straight line far below 'room'
+
+    // Holds the resonance in check by turning it down a little when it rings loudly, instead of clipping it on every swing.
+    // Clipping inside the loop is what made noise sound gritty at high resonance; the Drive knob is there for grit.
+    struct Calm
+    {
+        float e = 0.0f;
+        float gain (float signal, float coeff, float level = 0.3f)
+        {
+            e += (signal * signal - e) * coeff;
+            return 1.0f - 0.2f * e / (e + level * level * 0.5f);
+        }
+    };
+    // louder resonance, same loudness overall
+    inline float makeup (float res, float dB) { return std::pow (10.0f, -dB * 0.05f * res * res); }
 
     //==========================================================================
     // Anti-aliased tanh (first-order antiderivative method): the drive stage. Instead of tanh(x) it uses the
@@ -63,13 +78,14 @@ namespace Filters
     struct Ladder
     {
         float s[4] {};
-        float run (float x, float g, float res, int mode, int slope)
+        Calm calm;
+        float run (float x, float g, float res, int mode, int slope, float slow)
         {
             const float G = g / (1.0f + g), b = 1.0f / (1.0f + g);
-            const float k = res * 4.08f;   // just past 4: it starts to sing at 100 %, the saturator keeps it tame
+            const float k0 = res * 4.08f, k = k0 * calm.gain (s[3], slow, 0.45f);   // just past 4: it starts to sing at 100 %
             const float sigma = G * G * G * b * s[0] + G * G * b * s[1] + G * b * s[2] + b * s[3];
             float u = (x - k * sigma) / (1.0f + k * G * G * G * G);
-            u = sat (u);
+            u = soft (u, 4.0f);
             float y[5]; y[0] = u;
             for (int i = 0; i < 4; ++i)
             {
@@ -77,13 +93,13 @@ namespace Filters
                 y[i + 1] = v + s[i];
                 s[i] = y[i + 1] + v;
             }
-            const float comp = 1.0f + k * 0.85f;   // keeps the level steady as resonance goes up
+            const float comp = (1.0f + k0 * 0.85f);   // keeps the level steady as resonance goes up
             if (mode == lowPass)  return (slope == s6 ? y[1] : slope == s12 ? y[2] : y[4]) * comp;
             if (mode == highPass) return slope == s6 ? (y[0] - y[1]) * comp
                                        : slope == s12 ? (y[0] - 2 * y[1] + y[2]) * comp
                                        : (y[0] - 4 * y[1] + 6 * y[2] - 4 * y[3] + y[4]);
-            return slope == s24 ? 4.0f * (y[2] - 2 * y[3] + y[4]) * (1.0f + k * 0.2f)
-                                : 2.0f * (y[1] - y[2]) * (1.0f + k * 0.3f);
+            return slope == s24 ? 4.0f * (y[2] - 2 * y[3] + y[4]) * (1.0f + k0 * 0.2f)
+                                : 2.0f * (y[1] - y[2]) * (1.0f + k0 * 0.3f);
         }
     };
 
@@ -93,8 +109,10 @@ namespace Filters
     {
         float z1 = 0, z2 = 0, z3 = 0;
         float lastLp1 = 0.0f;
-        float run (float x, float g, float K, float drive)
+        Calm calm;
+        float run (float x, float g, float K0, float room, float slow)
         {
+            const float K = K0 * calm.gain (z2, slow, 0.6f);
             const float G = g / (1.0f + g);
             const float lpf2Beta = (K - K * G) / (1.0f + g);
             const float hpf1Beta = -1.0f / (1.0f + g);
@@ -103,7 +121,7 @@ namespace Filters
             lastLp1 = y1;
             const float s35 = hpf1Beta * z3 + lpf2Beta * z2;
             float u = alpha0 * (y1 + s35);
-            u = sat (u * drive) / drive;
+            u = soft (u, room);
             v = (u - z2) * G; const float lp2 = v + z2; z2 = lp2 + v;
             const float y = K * lp2;
             v = (y - z3) * G; const float lp3 = v + z3; z3 = lp3 + v;
@@ -188,11 +206,12 @@ namespace Filters
     {
         float y[4] {};
         float hpS = 0.0f;
-        float run (float x, const DiodeCoeffs& c, float hpCoeff, int mode, int slope)
+        Calm calm;
+        float run (float x, const DiodeCoeffs& c, float hpCoeff, int mode, int slope, float slow)
         {
-            const float fb = c.k * sat (y[3]);
+            const float fb = c.k * calm.gain (y[3], slow, 0.1f) * soft (y[3], 2.0f);
             hpS += (fb - hpS) * hpCoeff;
-            const float u = sat (x - (fb - hpS));
+            const float u = soft (x - (fb - hpS), 3.0f);
             float n[4];
             for (int r = 0; r < 4; ++r)
                 n[r] = c.P[r][0] * y[0] + c.P[r][1] * y[1] + c.P[r][2] * y[2] + c.P[r][3] * y[3] + c.Q[r] * u;
@@ -201,8 +220,8 @@ namespace Filters
             float out;
             if (mode == lowPass)  out = (slope == s6 ? y[0] * 0.25f : slope == s12 ? y[1] * (1.0f / 3.0f) : y[3]) * comp;
             else if (mode == highPass) out = slope == s6 ? (u - y[0]) : slope == s12 ? (u - 2 * y[0] + y[1]) : (u - 4 * y[0] + 6 * y[1] - 4 * y[2] + y[3]);
-            else out = (slope == s24 ? 4.0f * (y[1] - 2 * y[2] + y[3]) : 0.5f * (y[0] - y[1])) * comp;
-            return sat (out * 0.6f) / 0.6f;   // soft ceiling for the screaming peaks
+            else out = (slope == s24 ? 4.0f * (y[1] - 2 * y[2] + y[3]) : 0.5f * (y[0] - y[1])) * (1.0f + c.k * 0.07f);
+            return soft (out, 3.0f);
         }
     };
 
@@ -215,21 +234,23 @@ namespace Filters
         OnePole one, one2;
         Diode diode;
         AdaaTanh drive;
+        float made = 1.0f, madeFor = -1.0f;
+        int madeKind = -1;
 
         void reset() { *this = {}; }
 
-        float process (float x, int type, int mode, int slope, float g, float res, const DiodeCoeffs& dc, float hpCoeff)
+        float process (float x, int type, int mode, int slope, float g, float res, const DiodeCoeffs& dc, float hpCoeff, float slow)      // slow: one-pole coefficient of about 4 ms
         {
             float y = 0.0f;
             const float G = g / (1.0f + g);
             switch (type)
             {
                 case moog:
-                    y = ladder.run (x, g, res, mode, slope);
+                    y = ladder.run (x, g, res, mode, slope, slow);
                     break;
                 case acid:
                     // a diode ladder is a low-pass by nature: its high-pass comes from the ladder
-                    y = mode == highPass ? ladder.run (x, g, res, highPass, slope) : diode.run (x, dc, hpCoeff, mode, slope);
+                    y = mode == highPass ? ladder.run (x, g, res, highPass, slope, slow) : diode.run (x, dc, hpCoeff, mode, slope, slow);
                     break;
                 case stateVariable:
                 {
@@ -249,7 +270,7 @@ namespace Filters
                 {
                     const bool sc = type == scream;
                     const float K = sc ? 0.01f + res * 2.2f : 0.01f + res * 1.94f;
-                    const float lp = korg.run (x, g, K, sc ? 0.7f : 1.2f);
+                    const float lp = korg.run (x, g, K, sc ? 3.0f : 4.0f, slow);
                     float out = mode == highPass ? one2.hp ((x - lp) * 0.9f, G)      // 12 dB high-pass with the resonant peak
                               : mode == bandPass ? (korg.lastLp1 - lp) * 1.6f
                               : lp;
@@ -260,6 +281,10 @@ namespace Filters
                 }
                 default: y = x;
             }
+            // resonance adds level, most of all on noise: take it back, so a sweep stays even and nothing hits the ceiling below
+            static const float less[5][3] = { { 10, 4, 14 }, { 3, 2, 7 }, { 9, 9, 0 }, { 6, 4, 11 }, { 2, 2, 5 } };      // dB at 100 %: low, high, band-pass
+            if (res != madeFor || type * 3 + mode != madeKind) { madeFor = res; madeKind = type * 3 + mode; made = makeup (res, less[type][mode]); }
+            y *= made;
             if (! std::isfinite (y)) { reset(); y = 0.0f; }
             // safety ceiling: perfectly linear below 0 dBFS, only rounds off peaks above it (max +6 dB)
             const float ay = std::fabs (y);

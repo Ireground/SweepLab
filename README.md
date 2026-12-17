@@ -27,6 +27,9 @@ Put it on a MIDI track. Both the oscillator and the noise play only while notes 
 - **Release**: when the notes (or the trigger note) are released, the Master drops back, sweeps down over the same length, or stays at 100 %.
 - Turning the Master knob, or its automation, always takes over from a running sweep.
 
+## Skins
+**Theme** (top right) switches between Midnight, Silver, Graphite and Simple, with brightness, accent colour, background tint and tint strength for each skin. The choice is shared with the other Ireground plugins.
+
 ## Oversampling
 Off / 2x / 4x / 8x, set separately for **Live** (while you work) and **Render** (when REAPER renders or freezes). Defaults are 2x and 8x.
 

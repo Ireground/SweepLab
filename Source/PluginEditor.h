@@ -2,18 +2,21 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
+#include "ThemePanel.h"
 
-// StageDeck colour scheme (FabFilter Pro-R style dark blue)
+// Colours of the current skin (shared Ireground theme). Pal::apply() refills them when the theme changes.
 namespace Pal
 {
-    const juce::Colour bgTop { 0xff22303f }, bgBottom { 0xff111a23 }, panel { 0xff0e161f }, panelEdge { 0xff2a3a4b },
-        text { 0xffe9eef3 }, dim { 0xff8394a6 }, faint { 0xff3b4d60 }, blue { 0xff5ab4e8 }, gold { 0xfff2c14e },
-        knobTop { 0xff3c4c5e }, knobBottom { 0xff17212b }, box { 0xff152029 };
-    inline juce::Colour macro (int i)
-    {
-        static const juce::Colour c[] { juce::Colour (0xff4fd1c5), juce::Colour (0xffb388ff), juce::Colour (0xffff9f43), juce::Colour (0xff7bed9f) };
-        return c[juce::jlimit (0, 3, i)];
-    }
+    inline juce::Colour bgTop, bgBottom, panel, btn, btnOver, panelEdge, text, dim, faint, blue, gold, box, header, title;
+    inline int style = 0;
+    inline bool simple() { return style == 4; }
+    void apply();
+    juce::Colour fit (juce::Colour);      // darker on light skins, so it stays readable
+
+    // controls remember which colour they use, not the colour itself, so they follow the skin
+    constexpr int mainKey = -1, macroKey = 100, goldKey = 200, noKey = -100;
+    juce::Colour key (int);               // 0.. = module, macroKey + n, goldKey, mainKey
+    inline juce::Colour macro (int i) { return key (macroKey + i); }
 }
 
 juce::Font uiFont (float h, bool bold = false);
@@ -21,7 +24,8 @@ juce::Font uiFont (float h, bool bold = false);
 class SweepLook : public juce::LookAndFeel_V4
 {
 public:
-    SweepLook();
+    SweepLook() { refreshColours(); }
+    void refreshColours();
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos, float start, float end, juce::Slider&) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
                            juce::Slider::SliderStyle, juce::Slider&) override;
@@ -61,7 +65,6 @@ public:
 
     KnobSlider slider;
     std::function<juce::String()> valueText;   // overrides the value shown under the knob
-    juce::Colour valueColour { 0 };
     juce::String paramId;
     int module, modIndex;
 
@@ -197,6 +200,7 @@ public:
 private:
     void timerCallback() override;
     void presetMenu();
+    void themeChanged();
 
     struct Content : public juce::Component
     {
@@ -216,7 +220,9 @@ private:
     std::unique_ptr<MasterColumn> master;
     std::unique_ptr<ComboCell> osLive, osRender;
     std::unique_ptr<Knob> volume;
-    juce::TextButton presets { "Presets" };
+    juce::TextButton presets { "Presets" }, themeBtn { "Theme" };
+    ThemePanel theme;
+    int pollTicks = 0;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String presetName { "Riser" };
     bool ready = false;
